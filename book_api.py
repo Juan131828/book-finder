@@ -22,12 +22,7 @@ def _parse_price_usd(sale_info: dict):
     for field in ("listPrice", "retailPrice"):
         data = sale_info.get(field)
         if isinstance(data, dict) and data.get("amount") is not None:
-            amount = float(data["amount"])
-            currency = (data.get("currencyCode") or "").upper()
-            if currency == "USD":
-                return round(amount, 2)
-            # Conversión aproximada si la API devuelve otra moneda
-            return round(amount, 2)
+            return round(float(data["amount"]), 2)
     return None
 
 
@@ -41,6 +36,12 @@ def _extract_isbn13(identifiers: list) -> str:
     return ""
 
 
+def _fetch_volumes(params: dict) -> dict:
+    response = requests.get(API_URL, params=params, timeout=15)
+    response.raise_for_status()
+    return response.json()
+
+
 def search_books(
     query: str = "bestseller",
     max_results: int = 40,
@@ -49,26 +50,54 @@ def search_books(
     lang: str = "Todos",
 ) -> list[dict]:
     api_key = _get_api_key()
-    q_parts = [(query or "bestseller").strip() or "bestseller"]
+    clean_query = (query or "bestseller").strip() or "bestseller"
+    q_parts = [clean_query]
 
     if category and category != "Todas":
         q_parts.append(f'subject:"{category}"')
 
-    params = {
+    base_params = {
         "q": "+".join(q_parts),
         "maxResults": min(max(int(max_results), 1), 40),
         "orderBy": order_by if order_by in ("newest", "relevance") else "relevance",
     }
 
     if lang and lang != "Todos":
-        params["langRestrict"] = lang
+        base_params["langRestrict"] = lang
 
+    payload = None
+    last_error = None
+
+    # 1. Intento con API key si existe
     if api_key:
-        params["key"] = api_key
+        try:
+            payload = _fetch_volumes({**base_params, "key": api_key})
+        except requests.HTTPError as exc:
+            last_error = exc
+            if exc.response is None or exc.response.status_code != 403:
+                raise
 
-    response = requests.get(API_URL, params=params, timeout=15)
-    response.raise_for_status()
-    payload = response.json()
+    # 2. Si no hay key o hubo 403 con la key, intenta sin key
+    if payload is None:
+        try:
+            payload = _fetch_volumes(base_params)
+        except requests.HTTPError as exc:
+            last_error = exc
+            if exc.response is None or exc.response.status_code != 403:
+                raise
+
+    # 3. Si aún da 403 (por ejemplo con orderBy=newest o filtros), intenta consulta limpia sin key
+    if payload is None:
+        fallback_params = {
+            "q": clean_query,
+            "maxResults": min(max(int(max_results), 1), 20),
+        }
+        try:
+            payload = _fetch_volumes(fallback_params)
+        except Exception:
+            if last_error is not None:
+                raise last_error
+            raise
 
     books = []
     for item in payload.get("items", []):
@@ -76,16 +105,14 @@ def search_books(
         sale = item.get("saleInfo", {})
         images = info.get("imageLinks", {}) or {}
 
-        cover_url = (
-            images.get("thumbnail")
-            or images.get("smallThumbnail")
-            or ""
-        )
+        cover_url = images.get("thumbnail") or images.get("smallThumbnail") or ""
         if cover_url.startswith("http://"):
             cover_url = "https://" + cover_url[len("http://"):]
 
         authors = info.get("authors") or ["Desconocido"]
-        categories = info.get("categories") or [category if category != "Todas" else "General"]
+        categories = info.get("categories") or [
+            category if category != "Todas" else "General"
+        ]
 
         books.append(
             {
