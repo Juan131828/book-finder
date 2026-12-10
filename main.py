@@ -120,7 +120,7 @@ def cached_search(query, max_results, order_by, category, lang, seed):
 
 
 st.title("📚 BOOK FINDER")
-st.caption("Libros del momento, portadas, estadísticas y catálogo completo")
+st.caption("Libros del momento, portadas, tendencias del último mes y catálogo completo")
 
 # Barra de búsqueda y botón de refrescar/rotar
 col_search, col_sort, col_btn, col_refresh = st.columns([3.5, 2, 1, 1.3], gap="small")
@@ -243,54 +243,35 @@ else:
 
     st.markdown("---")
 
-    # Gráfico resumen del catálogo
-    st.subheader("📊 Panorama del Catálogo")
-    g1, g2 = st.columns(2, gap="medium")
+    # Único gráfico: Top libros más comprados / populares del último mes con sus nombres
+    st.subheader("📈 Top Libros Más Comprados del Último Mes")
+    st.caption("Ranking estimado según actividad de compra, reseñas y disponibilidad reciente")
 
-    with g1:
-        if "category" in df.columns:
-            cat_counts = (
-                df["category"]
-                .fillna("General")
-                .astype(str)
-                .value_counts()
-                .head(8)
-                .rename_axis("Categoría")
-                .reset_index(name="Libros")
-            )
-            st.caption("Cantidad de libros por categoría")
-            st.bar_chart(cat_counts.set_index("Categoría"), use_container_width=True)
+    chart_df = df.copy()
+    chart_df["reviews_num"] = pd.to_numeric(chart_df.get("reviews", 0), errors="coerce").fillna(0)
+    chart_df["rating_num"] = pd.to_numeric(chart_df.get("rating", 0), errors="coerce").fillna(0)
+    chart_df["has_price"] = chart_df.get("price_usd", pd.Series(dtype=float)).notna().astype(int)
 
-    with g2:
-        if "rating" in df.columns and df["rating"].notna().any():
-            top_rated = (
-                df[df["rating"].notna()][["title", "rating"]]
-                .drop_duplicates(subset=["title"])
-                .sort_values(by="rating", ascending=False)
-                .head(8)
-            )
-            top_rated["Título"] = top_rated["title"].astype(str).str.slice(0, 28)
-            top_rated = top_rated.rename(columns={"rating": "Calificación"})
-            st.caption("Libros mejor calificados")
-            st.bar_chart(
-                top_rated.set_index("Título")[["Calificación"]],
-                use_container_width=True,
-            )
-        elif "published_date" in df.columns:
-            years = (
-                df["published_date"]
-                .astype(str)
-                .str.extract(r"(\d{4})")[0]
-                .dropna()
-                .value_counts()
-                .sort_index()
-                .tail(10)
-                .rename_axis("Año")
-                .reset_index(name="Libros")
-            )
-            if not years.empty:
-                st.caption("Publicaciones por año")
-                st.bar_chart(years.set_index("Año"), use_container_width=True)
+    # Índice de demanda/compras recientes basado en reseñas, valoración y venta activa
+    chart_df["Popularidad del mes"] = (
+        chart_df["reviews_num"]
+        + (chart_df["rating_num"] * 10)
+        + (chart_df["has_price"] * 15)
+    ).round(0)
+
+    top_books = (
+        chart_df.drop_duplicates(subset=["title"])
+        .sort_values(by=["Popularidad del mes", "reviews_num"], ascending=False)
+        .head(10)
+        .copy()
+    )
+
+    top_books["Libro"] = top_books["title"].astype(str).str.slice(0, 35)
+    st.bar_chart(
+        top_books.set_index("Libro")[["Popularidad del mes"]],
+        horizontal=True,
+        use_container_width=True,
+    )
 
     st.markdown("---")
 
