@@ -120,7 +120,7 @@ def cached_search(query, max_results, order_by, category, lang, seed):
 
 
 st.title("📚 BOOK FINDER")
-st.caption("Libros del momento, portadas, tendencias del último mes y catálogo completo")
+st.caption("Libros del momento, portadas, ranking del último mes y catálogo completo")
 
 # Barra de búsqueda y botón de refrescar/rotar
 col_search, col_sort, col_btn, col_refresh = st.columns([3.5, 2, 1, 1.3], gap="small")
@@ -243,35 +243,42 @@ else:
 
     st.markdown("---")
 
-    # Único gráfico: Top libros más comprados / populares del último mes con sus nombres
-    st.subheader("📈 Top Libros Más Comprados del Último Mes")
-    st.caption("Ranking estimado según actividad de compra, reseñas y disponibilidad reciente")
+    # Tabla Ranking: Top 10 Libros Más Comprados del Último Mes
+    st.subheader("🏆 Ranking: Top 10 Libros Más Comprados del Último Mes")
+    st.caption("Ordenado por demanda estimada, actividad de compra, reseñas y disponibilidad reciente")
 
-    chart_df = df.copy()
-    chart_df["reviews_num"] = pd.to_numeric(chart_df.get("reviews", 0), errors="coerce").fillna(0)
-    chart_df["rating_num"] = pd.to_numeric(chart_df.get("rating", 0), errors="coerce").fillna(0)
-    chart_df["has_price"] = chart_df.get("price_usd", pd.Series(dtype=float)).notna().astype(int)
+    rank_df = df.copy()
+    rank_df["reviews_num"] = pd.to_numeric(rank_df.get("reviews", 0), errors="coerce").fillna(0)
+    rank_df["rating_num"] = pd.to_numeric(rank_df.get("rating", 0), errors="coerce").fillna(0)
+    rank_df["has_price"] = rank_df.get("price_usd", pd.Series(dtype=float)).notna().astype(int)
 
-    # Índice de demanda/compras recientes basado en reseñas, valoración y venta activa
-    chart_df["Popularidad del mes"] = (
-        chart_df["reviews_num"]
-        + (chart_df["rating_num"] * 10)
-        + (chart_df["has_price"] * 15)
-    ).round(0)
+    rank_df["score_mes"] = (
+        rank_df["reviews_num"]
+        + (rank_df["rating_num"] * 10)
+        + (rank_df["has_price"] * 15)
+    )
 
-    top_books = (
-        chart_df.drop_duplicates(subset=["title"])
-        .sort_values(by=["Popularidad del mes", "reviews_num"], ascending=False)
+    top_10 = (
+        rank_df.drop_duplicates(subset=["title"])
+        .sort_values(by=["score_mes", "reviews_num"], ascending=False)
         .head(10)
-        .copy()
+        .reset_index(drop=True)
     )
 
-    top_books["Libro"] = top_books["title"].astype(str).str.slice(0, 35)
-    st.bar_chart(
-        top_books.set_index("Libro")[["Popularidad del mes"]],
-        horizontal=True,
-        use_container_width=True,
+    medals = {0: "🥇 #1", 1: "🥈 #2", 2: "🥉 #3"}
+    top_10["Puesto"] = [medals.get(i, f"#{i + 1}") for i in range(len(top_10))]
+    top_10["Título"] = top_10["title"].fillna("Sin título")
+    top_10["Autor"] = top_10["author"].fillna("Desconocido")
+    top_10["Calificación"] = top_10["rating"].apply(
+        lambda x: f"{float(x):.1f} ⭐" if pd.notna(x) else "Sin calificación"
     )
+    top_10["Reseñas"] = top_10["reviews_num"].astype(int)
+    top_10["Precio (USD)"] = top_10.get("price_usd", pd.Series(dtype=float)).apply(
+        lambda x: f"${float(x):.2f}" if pd.notna(x) else "No disponible"
+    )
+
+    ranking_cols = ["Puesto", "Título", "Autor", "Calificación", "Reseñas", "Precio (USD)"]
+    st.dataframe(top_10[ranking_cols], use_container_width=True, hide_index=True)
 
     st.markdown("---")
 
