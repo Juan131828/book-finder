@@ -1,10 +1,12 @@
 import os
+import time
 import requests
 from dotenv import load_dotenv
 
 load_dotenv()
 
 API_URL = "https://www.googleapis.com/books/v1/volumes"
+OPENLIB_URL = "https://openlibrary.org/search.json"
 
 
 def _get_api_key() -> str:
@@ -42,6 +44,50 @@ def _fetch_volumes(params: dict) -> dict:
     return response.json()
 
 
+def _search_openlibrary(query: str, max_results: int, category: str, lang: str) -> list[dict]:
+    params = {
+        "q": query,
+        "limit": min(max(int(max_results), 1), 40),
+    }
+    if category and category != "Todas":
+        params["subject"] = category
+    if lang and lang != "Todos":
+        params["language"] = "eng" if lang == "en" else ("spa" if lang == "es" else lang)
+
+    response = requests.get(OPENLIB_URL, params=params, timeout=15)
+    response.raise_for_status()
+    data = response.json()
+
+    books = []
+    for doc in data.get("docs", []):
+        cover_id = doc.get("cover_i")
+        cover_url = (
+            f"https://covers.openlibrary.org/b/id/{cover_id}-M.jpg"
+            if cover_id
+            else ""
+        )
+        authors = doc.get("author_name") or ["Desconocido"]
+        subjects = doc.get("subject") or [category if category != "Todas" else "General"]
+        isbn_list = doc.get("isbn") or []
+        isbn13 = next((x for x in isbn_list if len(str(x)) == 13), isbn_list[0] if isbn_list else "")
+
+        books.append(
+            {
+                "title": doc.get("title", "Sin título"),
+                "author": ", ".join(authors[:3]),
+                "category": subjects[0],
+                "published_date": str(doc.get("first_publish_year", "N/A")),
+                "price_usd": None,
+                "rating": doc.get("ratings_average"),
+                "reviews": doc.get("ratings_count", 0),
+                "isbn13": str(isbn13),
+                "image": cover_url,
+                "cover_url": cover_url,
+            }
+        )
+    return books
+
+
 def search_books(
     query: str = "bestseller",
     max_results: int = 40,
@@ -66,38 +112,40 @@ def search_books(
         base_params["langRestrict"] = lang
 
     payload = None
-    last_error = None
+    hit_rate_limit = False
 
     # 1. Intento con API key si existe
     if api_key:
         try:
             payload = _fetch_volumes({**base_params, "key": api_key})
         except requests.HTTPError as exc:
-            last_error = exc
-            if exc.response is None or exc.response.status_code != 403:
+            status = exc.response.status_code if exc.response is not None else None
+            if status == 429:
+                hit_rate_limit = True
+            elif status != 403:
                 raise
 
-    # 2. Si no hay key o hubo 403 con la key, intenta sin key
+    # 2. Intento sin API key
     if payload is None:
         try:
             payload = _fetch_volumes(base_params)
         except requests.HTTPError as exc:
-            last_error = exc
-            if exc.response is None or exc.response.status_code != 403:
+            status = exc.response.status_code if exc.response is not None else None
+            if status == 429:
+                hit_rate_limit = True
+            elif status != 403:
                 raise
 
-    # 3. Si aún da 403 (por ejemplo con orderBy=newest o filtros), intenta consulta limpia sin key
-    if payload is None:
-        fallback_params = {
-            "q": clean_query,
-            "maxResults": min(max(int(max_results), 1), 20),
-        }
+    # 3. Breve pausa y reintento sencillo si hubo 429
+    if payload is None and hit_rate_limit:
+        time.sleep(1.5)
         try:
-            payload = _fetch_volumes(fallback_params)
-        except Exception:
-            if last_error is not None:
-                raise last_error
-            raise
+            payload = _fetch_volumes({"q": clean_query, "maxResults": min(max(int(max_results), 1), 20)})
+        except requests.HTTPError:
+            return _search_openlibrary(clean_query, max_results, category, lang)
+
+    if payload is None:
+        return _search_openlibrary(clean_query, max_results, category, lang)
 
     books = []
     for item in payload.get("items", []):
