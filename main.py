@@ -1,4 +1,5 @@
 import math
+import random
 import streamlit as st
 import pandas as pd
 from book_api import search_books
@@ -14,7 +15,6 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-        /* Contenedor principal cómodo en cualquier pantalla */
         .block-container {
             padding-top: 1.5rem;
             padding-bottom: 2.5rem;
@@ -23,7 +23,6 @@ st.markdown(
             max-width: 1400px;
         }
 
-        /* Títulos fluidos */
         h1 {
             font-size: clamp(1.5rem, 3.2vw, 2.4rem) !important;
             line-height: 1.2 !important;
@@ -33,7 +32,6 @@ st.markdown(
             font-size: clamp(1.1rem, 2.2vw, 1.5rem) !important;
         }
 
-        /* Tarjetas visuales de libros */
         .book-card {
             border: 1px solid rgba(128, 128, 128, 0.25);
             border-radius: 12px;
@@ -79,7 +77,6 @@ st.markdown(
             color: #2ecc71;
         }
 
-        /* Ajustes específicos para teléfonos y pantallas pequeñas */
         @media (max-width: 768px) {
             .book-cover-wrap img {
                 max-width: 140px;
@@ -100,23 +97,33 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+# Estado para rotar y refrescar libros
+if "rotation_seed" not in st.session_state:
+    st.session_state.rotation_seed = 0
+
 
 @st.cache_data(ttl=900, show_spinner=False)
-def cached_search(query, max_results, order_by, category, lang):
-    return search_books(
+def cached_search(query, max_results, order_by, category, lang, seed):
+    data = search_books(
         query=query,
         max_results=max_results,
         order_by=order_by,
         category=category,
         lang=lang,
     )
+    if seed > 0 and len(data) > 1:
+        items = list(data)
+        rng = random.Random(seed)
+        rng.shuffle(items)
+        return items
+    return data
 
 
 st.title("📚 BOOK FINDER")
-st.caption("Libros del momento, portadas y exploración amplia de catálogo en cualquier dispositivo")
+st.caption("Libros del momento, portadas, estadísticas y catálogo completo")
 
-# Barra de búsqueda adaptable (en móvil se apila sola, en escritorio queda en fila)
-col_search, col_sort, col_btn = st.columns([4, 2, 1], gap="small")
+# Barra de búsqueda y botón de refrescar/rotar
+col_search, col_sort, col_btn, col_refresh = st.columns([3.5, 2, 1, 1.3], gap="small")
 
 with col_search:
     query = st.text_input(
@@ -139,6 +146,10 @@ with col_sort:
 with col_btn:
     st.button("🔎 Buscar", use_container_width=True)
 
+with col_refresh:
+    if st.button("🔄 Rotar libros", use_container_width=True):
+        st.session_state.rotation_seed += 1
+
 # Filtros opcionales plegables
 with st.expander("⚙️ Filtros opcionales (categoría, idioma, cantidad y precio)", expanded=False):
     f1, f2, f3, f4 = st.columns([2, 1.5, 2, 1.5], gap="small")
@@ -154,6 +165,15 @@ with st.expander("⚙️ Filtros opcionales (categoría, idioma, cantidad y prec
                 "Health & Fitness",
                 "Psychology",
             ],
+            format_func=lambda x: {
+                "Todas": "Todas",
+                "Business & Economics": "Negocios y Economía",
+                "Self-Help": "Autoayuda",
+                "Fiction": "Ficción",
+                "Computers": "Tecnología e Informática",
+                "Health & Fitness": "Salud y Bienestar",
+                "Psychology": "Psicología",
+            }.get(x, x),
         )
     with f2:
         lang = st.selectbox(
@@ -165,8 +185,8 @@ with st.expander("⚙️ Filtros opcionales (categoría, idioma, cantidad y prec
         max_results = st.slider(
             "Cantidad a traer",
             min_value=20,
-            max_value=160,
-            value=80,
+            max_value=80,
+            value=40,
             step=20,
         )
     with f4:
@@ -174,7 +194,7 @@ with st.expander("⚙️ Filtros opcionales (categoría, idioma, cantidad y prec
         st.write("")
         only_with_price = st.checkbox("Solo con precio", value=False)
 
-# Carga automática de resultados
+# Carga de resultados
 try:
     with st.spinner("Cargando catálogo de libros..."):
         results = cached_search(
@@ -183,6 +203,7 @@ try:
             order_by=order_option,
             category=category,
             lang=lang,
+            seed=st.session_state.rotation_seed,
         )
 except Exception as error:
     st.error(f"Error al consultar la fuente: {error}")
@@ -196,7 +217,7 @@ else:
     if only_with_price and "price_usd" in df.columns:
         df = df[df["price_usd"].notna()]
 
-    # Métricas en dos filas de 2 en móvil o 4 en escritorio
+    # Métricas principales
     m1, m2, m3, m4 = st.columns(4, gap="small")
     m1.metric("Libros en vista", len(df))
 
@@ -222,10 +243,60 @@ else:
 
     st.markdown("---")
 
-    # Sección inferior: portadas y libros del momento
+    # Gráfico resumen del catálogo
+    st.subheader("📊 Panorama del Catálogo")
+    g1, g2 = st.columns(2, gap="medium")
+
+    with g1:
+        if "category" in df.columns:
+            cat_counts = (
+                df["category"]
+                .fillna("General")
+                .astype(str)
+                .value_counts()
+                .head(8)
+                .rename_axis("Categoría")
+                .reset_index(name="Libros")
+            )
+            st.caption("Cantidad de libros por categoría")
+            st.bar_chart(cat_counts.set_index("Categoría"), use_container_width=True)
+
+    with g2:
+        if "rating" in df.columns and df["rating"].notna().any():
+            top_rated = (
+                df[df["rating"].notna()][["title", "rating"]]
+                .drop_duplicates(subset=["title"])
+                .sort_values(by="rating", ascending=False)
+                .head(8)
+            )
+            top_rated["Título"] = top_rated["title"].astype(str).str.slice(0, 28)
+            top_rated = top_rated.rename(columns={"rating": "Calificación"})
+            st.caption("Libros mejor calificados")
+            st.bar_chart(
+                top_rated.set_index("Título")[["Calificación"]],
+                use_container_width=True,
+            )
+        elif "published_date" in df.columns:
+            years = (
+                df["published_date"]
+                .astype(str)
+                .str.extract(r"(\d{4})")[0]
+                .dropna()
+                .value_counts()
+                .sort_index()
+                .tail(10)
+                .rename_axis("Año")
+                .reset_index(name="Libros")
+            )
+            if not years.empty:
+                st.caption("Publicaciones por año")
+                st.bar_chart(years.set_index("Año"), use_container_width=True)
+
+    st.markdown("---")
+
+    # Sección de portadas
     st.subheader("🖼️ Resultados y Portadas")
 
-    # Selector de densidad de cuadrícula útil en tablets y pantallas grandes
     cols_per_row = st.select_slider(
         "Columnas por fila",
         options=[2, 3, 4],
@@ -285,23 +356,40 @@ else:
 
     st.markdown("---")
 
-    # Tabla completa al final con scroll horizontal limpio en pantallas estrechas
+    # Tabla completa en español
     st.subheader("📋 Tabla Completa")
-    table_cols = [
-        c
-        for c in [
-            "title",
-            "author",
-            "category",
-            "published_date",
-            "price_usd",
-            "rating",
-            "reviews",
-            "isbn13",
-        ]
-        if c in df.columns
-    ]
-    st.dataframe(df[table_cols], use_container_width=True, hide_index=True)
+
+    column_map = {
+        "title": "Título",
+        "author": "Autor",
+        "category": "Categoría",
+        "published_date": "Fecha de publicación",
+        "price_usd": "Precio (USD)",
+        "rating": "Calificación",
+        "reviews": "Reseñas",
+        "isbn13": "ISBN-13",
+    }
+
+    available_cols = [c for c in column_map if c in df.columns]
+    df_es = df[available_cols].rename(columns=column_map).copy()
+
+    if "Precio (USD)" in df_es.columns:
+        df_es["Precio (USD)"] = df_es["Precio (USD)"].apply(
+            lambda x: f"${float(x):.2f}" if pd.notna(x) else "No disponible"
+        )
+
+    if "Calificación" in df_es.columns:
+        df_es["Calificación"] = df_es["Calificación"].apply(
+            lambda x: f"{float(x):.1f} ⭐" if pd.notna(x) else "Sin calificación"
+        )
+
+    if "Reseñas" in df_es.columns:
+        df_es["Reseñas"] = df_es["Reseñas"].fillna(0).astype(int)
+
+    if "ISBN-13" in df_es.columns:
+        df_es["ISBN-13"] = df_es["ISBN-13"].replace("", "N/D").fillna("N/D")
+
+    st.dataframe(df_es, use_container_width=True, hide_index=True)
 
 st.markdown("---")
-st.caption("BOOK FINDER | Fuente bibliográfica: Google Books")
+st.caption("BOOK FINDER | Fuente bibliográfica: Google Books y Open Library")
