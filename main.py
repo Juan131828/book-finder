@@ -11,12 +11,11 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-# Estilos CSS adaptables para escritorio, tablet y móvil
 st.markdown(
     """
     <style>
         .block-container {
-            padding-top: 1.5rem;
+            padding-top: 1.4rem;
             padding-bottom: 2.5rem;
             padding-left: clamp(0.85rem, 3vw, 2.5rem);
             padding-right: clamp(0.85rem, 3vw, 2.5rem);
@@ -24,21 +23,23 @@ st.markdown(
         }
 
         h1 {
-            font-size: clamp(1.5rem, 3.2vw, 2.4rem) !important;
+            font-size: clamp(1.5rem, 3.2vw, 2.3rem) !important;
             line-height: 1.2 !important;
         }
 
-        h2, h3, .stSubheader {
-            font-size: clamp(1.1rem, 2.2vw, 1.5rem) !important;
+        .book-card {
+            border: 1px solid rgba(148, 163, 184, 0.24);
+            border-radius: 14px;
+            padding: 12px;
+            margin-bottom: 12px;
+            background: rgba(148, 163, 184, 0.06);
+            transition: transform 0.18s ease, border-color 0.18s ease;
+            height: 100%;
         }
 
-        .book-card {
-            border: 1px solid rgba(128, 128, 128, 0.25);
-            border-radius: 12px;
-            padding: 12px;
-            margin-bottom: 14px;
-            background: rgba(128, 128, 128, 0.05);
-            height: 100%;
+        .book-card:hover {
+            transform: translateY(-3px);
+            border-color: rgba(99, 102, 241, 0.55);
         }
 
         .book-cover-wrap {
@@ -50,8 +51,8 @@ st.markdown(
 
         .book-cover-wrap img {
             width: 100%;
-            max-width: 180px;
-            height: 240px;
+            max-width: 175px;
+            height: 235px;
             object-fit: cover;
             border-radius: 8px;
         }
@@ -74,7 +75,7 @@ st.markdown(
         .book-price {
             font-weight: 700;
             font-size: 0.92rem;
-            color: #2ecc71;
+            color: #10b981;
         }
 
         @media (max-width: 768px) {
@@ -83,7 +84,7 @@ st.markdown(
                 height: 195px;
             }
 
-            .stButton > button, .stDownloadButton > button {
+            .stButton > button {
                 width: 100%;
                 min-height: 44px;
             }
@@ -97,7 +98,6 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# Estado para rotar y refrescar libros
 if "rotation_seed" not in st.session_state:
     st.session_state.rotation_seed = 0
 
@@ -120,16 +120,15 @@ def cached_search(query, max_results, order_by, category, lang, seed):
 
 
 st.title("📚 BOOK FINDER")
-st.caption("Libros del momento, portadas, ranking del último mes y catálogo completo")
+st.caption("Libros del momento, ranking mensual, portadas y catálogo completo")
 
-# Barra de búsqueda y botón de refrescar/rotar
 col_search, col_sort, col_btn, col_refresh = st.columns([3.5, 2, 1, 1.3], gap="small")
 
 with col_search:
     query = st.text_input(
         "Buscar libros",
         value="bestseller",
-        placeholder="Escribe título, autor, categoría o palabra clave...",
+        placeholder="Escribe título, autor o palabra clave...",
         label_visibility="collapsed",
     )
 
@@ -150,8 +149,7 @@ with col_refresh:
     if st.button("🔄 Rotar libros", use_container_width=True):
         st.session_state.rotation_seed += 1
 
-# Filtros opcionales plegables
-with st.expander("⚙️ Filtros opcionales (categoría, idioma, cantidad y precio)", expanded=False):
+with st.expander("⚙️ Filtros", expanded=False):
     f1, f2, f3, f4 = st.columns([2, 1.5, 2, 1.5], gap="small")
     with f1:
         category = st.selectbox(
@@ -194,9 +192,8 @@ with st.expander("⚙️ Filtros opcionales (categoría, idioma, cantidad y prec
         st.write("")
         only_with_price = st.checkbox("Solo con precio", value=False)
 
-# Carga de resultados
 try:
-    with st.spinner("Cargando catálogo de libros..."):
+    with st.spinner("Cargando libros..."):
         results = cached_search(
             query=(query or "").strip() or "bestseller",
             max_results=max_results,
@@ -212,12 +209,11 @@ except Exception as error:
 df = pd.DataFrame(results)
 
 if df.empty:
-    st.info("No se encontraron libros con esos parámetros. Prueba con otra palabra clave.")
+    st.info("No se encontraron libros con esos filtros.")
 else:
     if only_with_price and "price_usd" in df.columns:
         df = df[df["price_usd"].notna()]
 
-    # Métricas principales
     m1, m2, m3, m4 = st.columns(4, gap="small")
     m1.metric("Libros en vista", len(df))
 
@@ -241,143 +237,38 @@ else:
     ).fillna("")
     m4.metric("Con portada", int((cover_series.str.len() > 0).sum()))
 
-    st.markdown("---")
+    st.write("")
 
-    # Tabla Ranking: Top 10 Libros Más Comprados del Último Mes
-    st.subheader("🏆 Ranking: Top 10 Libros Más Comprados del Último Mes")
-    st.caption("Ordenado por demanda estimada, actividad de compra, reseñas y disponibilidad reciente")
-
-    rank_df = df.copy()
-    rank_df["reviews_num"] = pd.to_numeric(rank_df.get("reviews", 0), errors="coerce").fillna(0)
-    rank_df["rating_num"] = pd.to_numeric(rank_df.get("rating", 0), errors="coerce").fillna(0)
-    rank_df["has_price"] = rank_df.get("price_usd", pd.Series(dtype=float)).notna().astype(int)
-
-    rank_df["score_mes"] = (
-        rank_df["reviews_num"]
-        + (rank_df["rating_num"] * 10)
-        + (rank_df["has_price"] * 15)
+    tab_rank, tab_cards, tab_table = st.tabs(
+        ["🏆 Ranking del Mes", "🖼️ Portadas", "📋 Tabla Completa"]
     )
 
-    top_10 = (
-        rank_df.drop_duplicates(subset=["title"])
-        .sort_values(by=["score_mes", "reviews_num"], ascending=False)
-        .head(10)
-        .reset_index(drop=True)
-    )
+    with tab_rank:
+        st.subheader("🏆 Top 10 Libros Más Comprados del Último Mes")
 
-    medals = {0: "🥇 #1", 1: "🥈 #2", 2: "🥉 #3"}
-    top_10["Puesto"] = [medals.get(i, f"#{i + 1}") for i in range(len(top_10))]
-    top_10["Título"] = top_10["title"].fillna("Sin título")
-    top_10["Autor"] = top_10["author"].fillna("Desconocido")
-    top_10["Calificación"] = top_10["rating"].apply(
-        lambda x: f"{float(x):.1f} ⭐" if pd.notna(x) else "Sin calificación"
-    )
-    top_10["Reseñas"] = top_10["reviews_num"].astype(int)
-    top_10["Precio (USD)"] = top_10.get("price_usd", pd.Series(dtype=float)).apply(
-        lambda x: f"${float(x):.2f}" if pd.notna(x) else "No disponible"
-    )
-
-    ranking_cols = ["Puesto", "Título", "Autor", "Calificación", "Reseñas", "Precio (USD)"]
-    st.dataframe(top_10[ranking_cols], use_container_width=True, hide_index=True)
-
-    st.markdown("---")
-
-    # Sección de portadas
-    st.subheader("🖼️ Resultados y Portadas")
-
-    cols_per_row = st.select_slider(
-        "Columnas por fila",
-        options=[2, 3, 4],
-        value=4,
-    )
-
-    cards_per_page = cols_per_row * 4
-    total_pages = max(1, math.ceil(len(df) / cards_per_page))
-    page = st.number_input(
-        "Página",
-        min_value=1,
-        max_value=total_pages,
-        value=1,
-        step=1,
-    )
-
-    start_idx = (page - 1) * cards_per_page
-    page_df = df.iloc[start_idx : start_idx + cards_per_page]
-
-    rows = [
-        page_df.iloc[i : i + cols_per_row]
-        for i in range(0, len(page_df), cols_per_row)
-    ]
-
-    for row_df in rows:
-        grid_cols = st.columns(cols_per_row, gap="medium")
-        for idx, (_, book) in enumerate(row_df.iterrows()):
-            with grid_cols[idx]:
-                cover_img = book.get("image") or book.get("cover_url") or ""
-                title = str(book.get("title", "Sin título"))
-                author = str(book.get("author", "Desconocido"))
-                pub_date = str(book.get("published_date", "N/A"))
-                price_val = book.get("price_usd")
-
-                cover_html = (
-                    f'<div class="book-cover-wrap"><img src="{cover_img}" alt="{title}" loading="lazy"></div>'
-                    if cover_img
-                    else '<div class="book-meta">Sin portada disponible</div>'
-                )
-                price_html = (
-                    f'<div class="book-price">${float(price_val):.2f} USD</div>'
-                    if pd.notna(price_val)
-                    else ""
-                )
-
-                st.markdown(
-                    f"""
-                    <div class="book-card">
-                        {cover_html}
-                        <div class="book-title">{title[:65]}</div>
-                        <div class="book-meta">{author[:45]} · 📅 {pub_date}</div>
-                        {price_html}
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
-
-    st.markdown("---")
-
-    # Tabla completa en español
-    st.subheader("📋 Tabla Completa")
-
-    column_map = {
-        "title": "Título",
-        "author": "Autor",
-        "category": "Categoría",
-        "published_date": "Fecha de publicación",
-        "price_usd": "Precio (USD)",
-        "rating": "Calificación",
-        "reviews": "Reseñas",
-        "isbn13": "ISBN-13",
-    }
-
-    available_cols = [c for c in column_map if c in df.columns]
-    df_es = df[available_cols].rename(columns=column_map).copy()
-
-    if "Precio (USD)" in df_es.columns:
-        df_es["Precio (USD)"] = df_es["Precio (USD)"].apply(
-            lambda x: f"${float(x):.2f}" if pd.notna(x) else "No disponible"
+        rank_df = df.copy()
+        rank_df["reviews_num"] = pd.to_numeric(rank_df.get("reviews", 0), errors="coerce").fillna(0)
+        rank_df["rating_num"] = pd.to_numeric(rank_df.get("rating", 0), errors="coerce").fillna(0)
+        rank_df["has_price"] = rank_df.get("price_usd", pd.Series(dtype=float)).notna().astype(int)
+        rank_df["score_mes"] = (
+            rank_df["reviews_num"]
+            + (rank_df["rating_num"] * 10)
+            + (rank_df["has_price"] * 15)
         )
 
-    if "Calificación" in df_es.columns:
-        df_es["Calificación"] = df_es["Calificación"].apply(
+        top_10 = (
+            rank_df.drop_duplicates(subset=["title"])
+            .sort_values(by=["score_mes", "reviews_num"], ascending=False)
+            .head(10)
+            .reset_index(drop=True)
+        )
+
+        medals = {0: "🥇 #1", 1: "🥈 #2", 2: "🥉 #3"}
+        top_10["Puesto"] = [medals.get(i, f"#{i + 1}") for i in range(len(top_10))]
+        top_10["Título"] = top_10["title"].fillna("Sin título")
+        top_10["Autor"] = top_10["author"].fillna("Desconocido")
+        top_10["Calificación"] = top_10["rating"].apply(
             lambda x: f"{float(x):.1f} ⭐" if pd.notna(x) else "Sin calificación"
         )
-
-    if "Reseñas" in df_es.columns:
-        df_es["Reseñas"] = df_es["Reseñas"].fillna(0).astype(int)
-
-    if "ISBN-13" in df_es.columns:
-        df_es["ISBN-13"] = df_es["ISBN-13"].replace("", "N/D").fillna("N/D")
-
-    st.dataframe(df_es, use_container_width=True, hide_index=True)
-
-st.markdown("---")
-st.caption("BOOK FINDER | Fuente bibliográfica: Google Books y Open Library")
+        top_10["Reseñas"] = top_10["reviews_num"].astype(int)
+        top_10["Precio (USD)"] = top_10.get("price_usd", pd.Series(dtype=float)).apply(
