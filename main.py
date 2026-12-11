@@ -5,8 +5,8 @@ import pandas as pd
 from book_api import search_books
 
 st.set_page_config(
-    page_title="Book Finder",
-    page_icon="📚",
+    page_title="Brayan y Yordani son GEYS",
+    page_icon="🏳️‍🌈",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
